@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib,json
+import hashlib,json,sys
 ROOT=Path(__file__).resolve().parents[1]
 research=ROOT.parent/'android-input-research'
 library=research/'libyuanshen.so'
@@ -42,6 +42,9 @@ with library.open('rb') as f:
  for name,rva in graphics_targets.items():
   f.seek(rva);graphics.append({'name':name,'rva':rva,'bytes':f.read(16).hex()})
 for row in graphics:text+=f'inline constexpr uintptr_t {row["name"]}=0x{row["rva"]:x};\n'
+text+='inline constexpr uintptr_t engineOutputScreen=0x15dbfea8;\n'
+text+='inline constexpr uintptr_t vulkanResolverSlot=0x15db8460;\n'
+text+='inline constexpr uintptr_t graphicsFpsSlot=0x156a74d8;\n'
 photos=[]
 with library.open('rb') as f:
  for name,rva in photo_targets.items():
@@ -94,6 +97,7 @@ with library.open('rb') as f:
   f.seek(rva);regions.append({'name':name,'rva':rva,'bytes':f.read(16).hex()})
 for row in regions:text+=f'inline constexpr uintptr_t {row["name"]}=0x{row["rva"]:x};\n'
 text+='struct Pin { uintptr_t rva; unsigned char bytes[16]; };\ninline constexpr Pin pins[]={\n'
+text+=f'inline constexpr int pinsCount={len(rows)};\n'
 for row in rows:text+='{0x%x,{%s}},\n'%(row['rva'],','.join('0x'+row['bytes'][i:i+2] for i in range(0,32,2)))
 text+='};\ninline constexpr Pin graphicsPins[]={\n'
 for row in graphics:text+='{0x%x,{%s}},\n'%(row['rva'],','.join('0x'+row['bytes'][i:i+2] for i in range(0,32,2)))
@@ -111,6 +115,7 @@ text+='};\ninline constexpr Pin menuTapPins[]={\n'
 for row in menu_taps:text+='{0x%x,{%s}},\n'%(row['rva'],','.join('0x'+row['bytes'][i:i+2] for i in range(0,32,2)))
 text+='};\ninline constexpr Pin teamLoadingPins[]={\n'
 for row in teams:text+='{0x%x,{%s}},\n'%(row['rva'],','.join('0x'+row['bytes'][i:i+2] for i in range(0,32,2)))
+text+=f'inline constexpr int avatarFadePinsCount={len(fades)};\n'
 text+='};\ninline constexpr Pin avatarFadePins[]={\n'
 for row in fades:text+='{0x%x,{%s}},\n'%(row['rva'],','.join('0x'+row['bytes'][i:i+2] for i in range(0,32,2)))
 text+='};\ninline constexpr Pin avatarSwitchPins[]={\n'
@@ -118,6 +123,12 @@ for row in switches:text+='{0x%x,{%s}},\n'%(row['rva'],','.join('0x'+row['bytes'
 text+='};\ninline constexpr Pin regionUnlockPins[]={\n'
 for row in regions:text+='{0x%x,{%s}},\n'%(row['rva'],','.join('0x'+row['bytes'][i:i+2] for i in range(0,32,2)))
 text+='};\n}\n'
-p=ROOT/'app/src/main/cpp/profile.hpp';p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
+p=ROOT/'app/src/main/cpp/profile.hpp'
+if p.is_file() and '--force' not in sys.argv:
+    sys.exit('Refusing to overwrite the checked-in profile.hpp without --force. '
+             'This generator uses a built-in address table that may be stale; '
+             'the checked-in profile.hpp is authoritative for builds. '
+             'Pass --force only when intentionally retargeting a new game version.')
+p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
 (ROOT/'profile.json').write_text(json.dumps({'version':'7.2.0_48751704_49008628','arch':'arm64-v8a','functions':rows,'graphics':graphics,'photo':photos,'look':looks,'touch':touches,'mapMouse':map_mouse,'menuMouse':menu_mouse,'menuTap':menu_taps,'teamLoading':teams,'avatarFade':fades,'avatarSwitch':switches,'regionUnlock':regions},indent=2))
 print('Generated version-specific profile')
