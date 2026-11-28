@@ -50,7 +50,7 @@ void updateAvatarFade(P address){
     avatarFadeCount=count;avatarFadeWasActive=active;
 }
 void installAvatarFade(P address){
-    for(const auto& pin:profile::avatarFadePins){unsigned char bytes[16]{};
+    for(int pinIdx=0;pinIdx<profile::avatarFadePinsCount;pinIdx++){const auto& pin=profile::avatarFadePins[pinIdx];unsigned char bytes[16]{};
         if(!readMemory(address+pin.rva,bytes,16)||std::memcmp(bytes,pin.bytes,16)){avatarFadeStatus=-1;return;}}
     if(hookFunction((void*)(address+profile::avatarFadeRecalculate),(void*)avatarFadeRecalculateHook,(void**)&originalAvatarFadeRecalculate)){
         avatarFadeStatus=-2;return;

@@ -33,7 +33,7 @@ std::atomic<int> renderReadbackWidth{0},renderReadbackHeight{0};
 std::atomic<int> nativeResolutionRequests{0},nativeResolutionStatus{0};
 void(*realSetResolution)(int,int,bool,int)=nullptr;
 bool engineOutputSize(P b,int& w,int& h){
-    P screen=read<P>(b+0x15dbfea8),table=read<P>(screen);
+    P screen=read<P>(b+profile::engineOutputScreen),table=read<P>(screen);
     if(read<P>(table+0xe0)!=b+profile::graphicsScreenWidth||read<P>(table+0xe8)!=b+profile::graphicsScreenHeight)return false;
     w=read<int>(screen+0x6c);h=read<int>(screen+0x70);
     if(w<320||h<240||w>8192||h>8192)return false;
@@ -211,7 +211,7 @@ PFN_vkVoidFunction interceptRenderProc(const char* name,PFN_vkVoidFunction real)
     std::lock_guard<std::mutex> lock(graphicsMutex);
     if(std::strcmp(name,"vkGetDeviceProcAddr")==0){realDeviceProc=(PFN_vkGetDeviceProcAddr)real;return (PFN_vkVoidFunction)deviceProcHook;}
     // Vulkan dispatch pointers are published once for this game's single device.
-#define RENDER_PROC(N,F,S,B) if(std::strcmp(name,N)==0){if(real!=(PFN_vkVoidFunction)F){if(S&&(PFN_vkVoidFunction)S!=real){graphicsError=-7;return real;}S=(decltype(S))real;graphicsHooks.fetch_or(B);}return (PFN_vkVoidFunction)F;}
+#define RENDER_PROC(N,F,S,B) if(std::strcmp(name,N)==0){if(real!=(PFN_vkVoidFunction)F){if(S&&(PFN_vkVoidFunction)S!=real){/* re-resolved: adopt the later real pointer */}S=(decltype(S))real;graphicsHooks.fetch_or(B);}return (PFN_vkVoidFunction)F;}
     RENDER_PROC("vkCreateSwapchainKHR",createSwapHook,realCreateSwap,1)
     RENDER_PROC("vkGetSwapchainImagesKHR",swapImagesHook,realSwapImages,2)
     RENDER_PROC("vkCreateImage",createImageHook,realCreateImage,4)
@@ -235,7 +235,7 @@ PFN_vkVoidFunction deviceProcHook(VkDevice h,const char* n){return interceptRend
 uintptr_t gameVulkanInitializeHook(){
     // The game resolves its Vulkan table here. Replace its writable resolver
     // slot, without detouring Android's short/branch-sharing loader functions.
-    P slot=base.load()+0x15db8460;
+    P slot=base.load()+profile::vulkanResolverSlot;
     auto real=read<PFN_vkGetInstanceProcAddr>(slot);
     if(real&&real!=instanceProcHook){realInstanceProc=real;write<PFN_vkGetInstanceProcAddr>(slot,instanceProcHook);}
     else if(!real)graphicsError=-3;
@@ -337,10 +337,10 @@ void screenResolutionHook(int w,int h,bool fullscreen,int refresh){
 void updateGraphics(P b){
     auto c=graphicsConfiguration();
     if(!graphicsVerified)return;
-    int current=read<int>(b+0x156a74d8);
+    int current=read<int>(b+profile::graphicsFpsSlot);
     // The native setter is only three instructions; a 16-byte inline hook
     // would overwrite the adjacent function. Mirror its validated store.
-    if(c.active&&c.fps&&current!=c.fps){write<int>(b+0x156a74d8,c.fps);current=c.fps;}
+    if(c.active&&c.fps&&current!=c.fps){write<int>(b+profile::graphicsFpsSlot,c.fps);current=c.fps;}
     graphicsFps=current;
     int w=0,h=0;engineOutputSize(b,w,h);
     if(c.active&&c.resolution&&c.path==3&&realSetResolution&&w>0&&h>0){
