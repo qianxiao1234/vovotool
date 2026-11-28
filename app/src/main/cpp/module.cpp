@@ -63,9 +63,16 @@ bool readMemory(P p,void* dst,size_t n){
 template<class T>T read(P p,T fallback={}){T v;return readMemory(p,&v,sizeof(v))?v:fallback;}
 template<class T>void write(P p,T value){std::memcpy(reinterpret_cast<void*>(clean(p)),&value,sizeof(value));}
 bool classIs(P object,const char* name){
-    P klass=read<P>(object),text=read<P>(klass+0x50);char actual[80]{};
+    P klass=read<P>(object);char actual[80]{};
     const size_t length=std::strlen(name)+1;
-    return length<sizeof(actual)&&readMemory(text,actual,length)&&std::memcmp(actual,name,length)==0;
+    if(length>=sizeof(actual))return false;
+    // IL2CPP 类名偏移在不同构建里可能是 klass+0x50 或 klass+0x10；都试一遍。
+    const int nameOffsets[2]={0x50,0x10};
+    for(int i=0;i<2;i++){
+        const P text=read<P>(klass+nameOffsets[i]);
+        if(readMemory(text,actual,length)&&std::memcmp(actual,name,length)==0)return true;
+    }
+    return false;
 }
 #include "uid_visibility.hpp"
 #include "crafting.hpp"
@@ -83,6 +90,7 @@ bool classIs(P object,const char* name){
 bool ready(P b){
     if((read<uint8_t>(b+0x158099bc)&1)==0)return false;
     P root=read<P>(b+profile::singletonRoot);
+    if(root<0x10000)return false;
     P m=read<P>(root+0x8bc0),i=read<P>(root+0x8e20),s=read<P>(root+0x1030),v=read<P>(root+0xf48);
     P p=read<P>(v+0x88),k=read<P>(s+0x58),mou=read<P>(s+0x30),bind=read<P>(i+0x20);
     if(!classIs(m,"BOMCNPDGJOP")||!classIs(i,"MHCNPJOGAGH")||!classIs(bind,"JGAPEPKBJJP")||
@@ -114,7 +122,7 @@ void apply(P b){
     auto setController=reinterpret_cast<ControllerSetter>(b+profile::setController);
     setController(reinterpret_cast<void*>(keyboard),true,nullptr);
     setController(reinterpret_cast<void*>(mouse),true,nullptr);
-    originalDeviceSetter(reinterpret_cast<void*>(manager),1,true,nullptr);
+    if(originalDeviceSetter)originalDeviceSetter(reinterpret_cast<void*>(manager),1,true,nullptr);
     write<int>(input+0x1a4,2);
     reinterpret_cast<MapsSetter>(b+profile::selectMaps)(reinterpret_cast<void*>(binding),2,nullptr);
     applied=true;stage=2;log("PC UI and Rewired keyboard/mouse rule set applied");
@@ -123,7 +131,7 @@ void restore(P b){
     if(!applied)return;
     write<int>(input+0x1a4,baseline.mode);
     reinterpret_cast<MapsSetter>(b+profile::selectMaps)(reinterpret_cast<void*>(binding),baseline.mode,nullptr);
-    originalDeviceSetter(reinterpret_cast<void*>(manager),baseline.device,true,nullptr);
+    if(originalDeviceSetter)originalDeviceSetter(reinterpret_cast<void*>(manager),baseline.device,true,nullptr);
     reinterpret_cast<ControllerSetter>(b+profile::setController)(reinterpret_cast<void*>(keyboard),baseline.keyboard!=0,nullptr);
     reinterpret_cast<ControllerSetter>(b+profile::setController)(reinterpret_cast<void*>(mouse),baseline.mouse!=0,nullptr);
     write<uint8_t>(platform+0x10,baseline.disableKeyboard);write<uint8_t>(platform+0x11,baseline.disableMouse);
@@ -135,7 +143,7 @@ void deviceSetterHook(void* self,int device,bool refresh,void* method){
     if(reinterpret_cast<P>(self)==manager&&device!=1&&pcModeLocked()){
         blockedDevices++;log("Automatic non-PC UI device change suppressed");return;
     }
-    originalDeviceSetter(self,device,refresh,method);
+    if(originalDeviceSetter)originalDeviceSetter(self,device,refresh,method);
 }
 bool modeSwitchHook(void* self,int device,int mode,void* method){
     modeRequests++;lastDevice=device;lastMode=mode;
@@ -232,7 +240,7 @@ void keyboardHook(void* self,void* data,void* method){
 void install(P address){
     std::lock_guard<std::mutex> guard(installMutex);
     if(base||!hookFunction)return;
-    for(const auto& pin:profile::pins){unsigned char bytes[16];
+    for(int pi=0;pi<profile::pinsCount;++pi){const auto& pin=profile::pins[pi];unsigned char bytes[16]={};
         if(!readMemory(address+pin.rva,bytes,16)||std::memcmp(bytes,pin.bytes,16)!=0){stage=-1;log("Version/code fingerprint mismatch; no hooks installed");return;}}
     if(hookFunction(reinterpret_cast<void*>(address+profile::setDevice),reinterpret_cast<void*>(deviceSetterHook),reinterpret_cast<void**>(&originalDeviceSetter))!=0){stage=-2;log("UI device guard installation failed");return;}
     if(hookFunction(reinterpret_cast<void*>(address+profile::switchInputMode),reinterpret_cast<void*>(modeSwitchHook),reinterpret_cast<void**>(&originalModeSwitch))!=0){stage=-2;log("Input mode guard installation failed");return;}
